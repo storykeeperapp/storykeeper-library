@@ -3,5 +3,8 @@
     { "source": "/app", "destination": "/app.html" },
     { "source": "/app/(.*)", "destination": "/app.html" },
     { "source": "/privacy", "destination": "/privacy.html" }
+  ],
+  "crons": [
+    { "path": "/api/trial-reminder", "schedule": "0 15 * * *" }
   ]
 }
