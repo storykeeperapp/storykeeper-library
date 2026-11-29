@@ -176,7 +176,7 @@ export function readingDays() {
   const days = new Set();
   MEDIA_TYPES.forEach(type => {
     getSessions(type).forEach(s => { if (s.date) days.add(dayKey(s.date)); });
-    Object.values(readJSON(`sk_dates_${type}`, {})).forEach(d => { if (d?.endDate) days.add(dayKey(d.endDate)); });
+    Object.values(readJSON(`sk_dates_${type}`, {})).forEach(d => { if (d?.endDate && !d.endDateApprox) days.add(dayKey(d.endDate)); });
   });
   return days;
 }
@@ -238,7 +238,7 @@ export function collectActivity(books, from, to) {
       if (!book) return;
       const d = dates[key] || {};
       if (status === "finished" && inRange(d.endDate, from, to)) {
-        finishes.push({ book, type, key, startDate: d.startDate, endDate: d.endDate, rating: ratings[key] || 0, reread: (reads[key] || []).length > 0 });
+        finishes.push({ book, type, key, startDate: d.startDate, endDate: d.endDate, approx: !!d.endDateApprox, rating: ratings[key] || 0, reread: (reads[key] || []).length > 0 });
       }
     });
     Object.entries(reads).forEach(([key, list]) => {
@@ -265,6 +265,54 @@ export function collectActivity(books, from, to) {
 }
 
 const pageCountOf = (b) => b?._totalPages || b?.pageCount || b?.pages || 0;
+
+// ── Year in Review catch-up ────────────────────────────────────────────────
+// Many imports (Kindle, Audible, Kobo) bring books in without finish dates, so a recap
+// would show nothing. These let the reader say which books they finished in a year.
+
+// Books with no finish date yet. By default only books already marked finished;
+// includeAll adds the rest (except DNFs) so a reader can mark them finished too.
+export function booksToConfirm(books, { includeAll = false } = {}) {
+  const out = [];
+  const seen = new Set();
+  const statusesByType = Object.fromEntries(MEDIA_TYPES.map(t => [t, readJSON(`sk_statuses_${t}`, {})]));
+  const datesByType = Object.fromEntries(MEDIA_TYPES.map(t => [t, readJSON(`sk_dates_${t}`, {})]));
+  books.forEach(b => {
+    const type = typeOf(b);
+    const key = bookKey(b);
+    if (!key || !statusesByType[type]) return;
+    const id = `${type}::${key}`;
+    if (seen.has(id)) return;
+    seen.add(id);
+    if (datesByType[type][key]?.endDate) return;
+    const status = statusesByType[type][key];
+    if (status === "dnf") return;
+    if (status !== "finished" && !includeAll) return;
+    out.push({ book: b, type, key, finished: status === "finished" });
+  });
+  return out;
+}
+
+// entries: [{ type, key, month }] where month is 0-11, or null when the reader isn't sure.
+// An unknown month is saved as Dec 31 with endDateApprox, which the month chart and
+// streaks ignore, so it only counts toward the year's totals.
+export function markFinishedInYear(entries, year) {
+  const byType = {};
+  entries.forEach(e => { (byType[e.type] = byType[e.type] || []).push(e); });
+  Object.entries(byType).forEach(([type, list]) => {
+    const statuses = readJSON(`sk_statuses_${type}`, {});
+    const dates = readJSON(`sk_dates_${type}`, {});
+    list.forEach(({ key, month }) => {
+      const known = Number.isInteger(month);
+      statuses[key] = "finished";
+      const next = { ...(dates[key] || {}), endDate: new Date(year, known ? month : 11, known ? 15 : 31, 12).toISOString() };
+      if (known) delete next.endDateApprox; else next.endDateApprox = true;
+      dates[key] = next;
+    });
+    writeJSON(`sk_statuses_${type}`, statuses);
+    writeJSON(`sk_dates_${type}`, dates);
+  });
+}
 
 export function computeStats(books, from, to) {
   const { finishes, dnfs, sessions } = collectActivity(books, from, to);
@@ -327,7 +375,7 @@ export function computeStats(books, from, to) {
   dnfs.forEach(d => { const r = d.reason || "No reason"; dnfReasons[r] = (dnfReasons[r] || 0) + 1; });
 
   const months = Array.from({ length: 12 }, () => 0);
-  finishes.forEach(f => { const d = new Date(f.endDate); if (d.getFullYear() === new Date(from).getFullYear()) months[d.getMonth()]++; });
+  finishes.forEach(f => { if (f.approx) return; const d = new Date(f.endDate); if (d.getFullYear() === new Date(from).getFullYear()) months[d.getMonth()]++; });
 
   const longest = finishes.filter(f => f.type !== "audiobooks" && pageCountOf(f.book) > 0).sort((a, b) => pageCountOf(b.book) - pageCountOf(a.book))[0] || null;
   const fastest = finishes.filter(f => f.startDate && f.endDate).map(f => ({ ...f, days: Math.max(1, Math.round((new Date(f.endDate) - new Date(f.startDate)) / 86400000)) })).sort((a, b) => a.days - b.days)[0] || null;

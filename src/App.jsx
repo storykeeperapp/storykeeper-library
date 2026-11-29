@@ -6,7 +6,7 @@ import { Capacitor } from "@capacitor/core";
 import { startReread, getDnf, saveDnf, clearDnf, updateLatestSession, addManualSession, getSessions, TRACKING_SYNC_KEYS } from "./tracking/store.js";
 import { CopiesSection, QuotesSection, CollectionPanel } from "./tracking/CollectorUI.jsx";
 import { BuddyReadsSection, RecommendationsSection } from "./tracking/SocialUI.jsx";
-import { DnfSheet, DnfBanner, SessionDetailsSheet, ManualSessionSheet, ReadHistory, GoalsAndStreak, Achievements, AdvancedStats, WrapCard, sessionDetailText } from "./tracking/TrackingUI.jsx";
+import { DnfSheet, DnfBanner, SessionDetailsSheet, ManualSessionSheet, ReadHistory, GoalsAndStreak, Achievements, AdvancedStats, WrapCard, sessionDetailText, yearInReviewSeason } from "./tracking/TrackingUI.jsx";
 
 // Module-level background task bus — survives component unmounts
 const skDispatch = (type, detail) => window.dispatchEvent(new CustomEvent(type, { detail }));
@@ -6772,6 +6772,8 @@ function StatsPage({ onClose, mediaType: initialMediaType, isPaid = false, onUpg
   const trackingBooks = React.useMemo(() => {
     try { return [...Object.values(library).flat(), ...getUserBooksSync()]; } catch { return []; }
   }, [calRefresh]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Only the reader's own books are offered in the Year in Review catch-up list.
+  const ownBooks = React.useMemo(() => { try { return getUserBooksSync(); } catch { return []; } }, [calRefresh]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Session data
   const sessions = (() => { try { return JSON.parse(localStorage.getItem(`sk_sessions_${mediaType}`) || "[]"); } catch { return []; } })();
@@ -6995,7 +6997,11 @@ function StatsPage({ onClose, mediaType: initialMediaType, isPaid = false, onUpg
         {/* Detailed tracking across every format. Goals, streak and achievements are free;
             the detailed stats and wraps come with a paid plan. */}
         <GoalsAndStreak books={trackingBooks} refreshKey={calRefresh} />
-        <WrapCard books={trackingBooks} isPaid={isPaid} refreshKey={calRefresh} shareFile={downloadOrShareFile} />
+        <WrapCard books={trackingBooks} pickerBooks={ownBooks} isPaid={isPaid} refreshKey={calRefresh} shareFile={downloadOrShareFile}
+          onDatesChanged={() => {
+            setCalRefresh(k => k + 1);
+            try { setCalStatuses(JSON.parse(localStorage.getItem(`sk_statuses_${mediaType}`) || "{}")); } catch { /* ignore */ }
+          }} />
         <AdvancedStats books={trackingBooks} isPaid={isPaid} onUpgrade={onUpgrade} refreshKey={calRefresh} />
         <Achievements books={trackingBooks} refreshKey={calRefresh} />
         <CollectionPanel books={trackingBooks} />
@@ -21000,6 +21006,10 @@ function StoryKeeperApp() {
   const [firstSyncDone, setFirstSyncDone] = useState(false);
   const [libraryEmpty, setLibraryEmpty] = useState(false);
   const [emptyBannerHidden, setEmptyBannerHidden] = useState(false);
+  // December–January: point readers at their free Year in Review, until they open it or close the bar.
+  const yirYear = new Date().getMonth() === 0 ? new Date().getFullYear() - 1 : new Date().getFullYear();
+  const [yirBannerHidden, setYirBannerHidden] = useState(() => !!localStorage.getItem(`sk_yir_banner_done_${yirYear}`));
+  const hideYirBanner = () => { localStorage.setItem(`sk_yir_banner_done_${yirYear}`, "1"); setYirBannerHidden(true); };
   const [addToLibraryScan, setAddToLibraryScan] = useState(false);
   useEffect(() => {
     const check = () => setLibraryEmpty(_booksCache !== null && getUserBooksSync().length === 0);
@@ -22516,6 +22526,19 @@ function StoryKeeperApp() {
           />
         );
       })()}
+      {yearInReviewSeason() && showHome && !yirBannerHidden && !libraryEmpty && !showNewUserOnboarding
+        && !(fullAccessEndsAt && fullAccessEndsAt - Date.now() <= 7 * 24 * 60 * 60 * 1000) && (
+        <div role="status" style={{
+          position: "fixed", left: 12, right: 12, bottom: "calc(84px + env(safe-area-inset-bottom, 0px))", zIndex: 2500,
+          maxWidth: 560, margin: "0 auto", background: "linear-gradient(135deg, #3A2A1A, #6B4E32)", color: "#F8F1E4", borderRadius: 14,
+          border: "1px solid #C9A96E", padding: "12px 14px", boxShadow: "0 6px 24px rgba(0,0,0,0.35)", fontFamily: '"Palatino Linotype", Palatino, serif',
+          display: "flex", alignItems: "center", gap: 10,
+        }}>
+          <span style={{ fontSize: 14, lineHeight: 1.4, flex: 1 }}><strong>✨ Your {yirYear} in Books is ready.</strong> See your year and share it.</span>
+          <button onClick={() => { hideYirBanner(); setShowStats(true); trackEvent("year_in_review_banner_tapped", { year: yirYear }, authUser?.id); }} style={{ padding: "9px 14px", borderRadius: 18, border: "none", background: "#C9A96E", color: "#3A2A1A", fontFamily: "inherit", fontSize: 13, fontWeight: 700, cursor: "pointer", whiteSpace: "nowrap" }}>See it</button>
+          <button onClick={hideYirBanner} aria-label="Hide" style={{ padding: "6px 8px", border: "none", background: "transparent", color: "#D8C3A5", fontSize: 18, cursor: "pointer" }}>×</button>
+        </div>
+      )}
       {authUser && firstSyncDone && libraryEmpty && !showNewUserOnboarding && !emptyBannerHidden && !showPlatforms && !showAddToLibrary
         && !(fullAccessEndsAt && fullAccessEndsAt - Date.now() <= 7 * 24 * 60 * 60 * 1000) && (
         <div role="status" style={{

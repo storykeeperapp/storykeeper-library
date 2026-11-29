@@ -1,9 +1,11 @@
 // StoryKeeper detailed tracking: screens and panels.
 import React, { useState, useMemo } from "react";
+import { createPortal } from "react-dom";
 import {
   DNF_REASONS, MOODS, PLACES, moodById, placeById, MEDIA_TYPES, FORMAT_LABELS,
   getBookReads, removeRead, getGoals, saveYearGoal, saveRestDays, computeStreaks,
   computeStats, yearRange, monthRange, ACHIEVEMENTS, refreshAchievements,
+  booksToConfirm, markFinishedInYear,
 } from "./store.js";
 
 const SERIF = '"Palatino Linotype", Palatino, serif';
@@ -15,11 +17,11 @@ export const fmtMinutes = (m) => m >= 60 ? `${Math.floor(m / 60)}h ${m % 60 ? `$
 
 // ── Shared pieces ──────────────────────────────────────────────────────────
 
-function Sheet({ title, onClose, children, theme = {} }) {
+function Sheet({ title, onClose, children, theme = {}, zIndex = 1200 }) {
   const bg = theme.bg || P.paper, text = theme.text || P.ink;
   return (
     <div role="dialog" aria-modal="true" aria-label={title}
-      style={{ position: "fixed", inset: 0, zIndex: 1200, background: "rgba(0,0,0,0.55)", display: "flex", alignItems: "flex-end", justifyContent: "center" }}
+      style={{ position: "fixed", inset: 0, zIndex, background: "rgba(0,0,0,0.55)", display: "flex", alignItems: "flex-end", justifyContent: "center" }}
       onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <div style={{ background: bg, color: text, width: "100%", maxWidth: 520, maxHeight: "88vh", overflowY: "auto", borderRadius: "16px 16px 0 0", padding: "18px 18px calc(18px + env(safe-area-inset-bottom))", boxSizing: "border-box", boxShadow: "0 -6px 24px rgba(0,0,0,0.25)" }}>
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 12 }}>
@@ -592,16 +594,96 @@ async function renderWrapImage({ title, subtitle, lines, highlight }) {
   return new Promise(res => c.toBlob(res, "image/png"));
 }
 
-export function WrapCard({ books, isPaid, onUpgrade, shareFile, refreshKey }) {
+// Year in Review is free for everyone in December and January (the season people look
+// for a yearly recap and share it). Monthly wraps stay with the paid plans.
+export const yearInReviewSeason = (d = new Date()) => d.getMonth() === 11 || d.getMonth() === 0;
+
+// "Which books did you finish this year?" — for readers whose imports had no finish dates.
+function YearCatchUpSheet({ year, books, onClose, onSaved }) {
+  const [includeAll, setIncludeAll] = useState(false);
+  const [query, setQuery] = useState("");
+  const [picked, setPicked] = useState({}); // id -> month index or null
+  const [limit, setLimit] = useState(60);
+  const candidates = useMemo(() => booksToConfirm(books, { includeAll }), [books, includeAll]);
+  const q = query.trim().toLowerCase();
+  const shown = q ? candidates.filter(c => `${c.book.title || ""} ${c.book.author || ""}`.toLowerCase().includes(q)) : candidates;
   const now = new Date();
+  const lastMonth = year === now.getFullYear() ? now.getMonth() : 11;
+  const count = Object.keys(picked).length;
+  const toggle = (id) => setPicked(p => { const n = { ...p }; if (id in n) delete n[id]; else n[id] = null; return n; });
+  const save = () => {
+    const entries = candidates.filter(c => `${c.type}::${c.key}` in picked).map(c => ({ type: c.type, key: c.key, month: picked[`${c.type}::${c.key}`] }));
+    markFinishedInYear(entries, year);
+    onSaved(entries.length);
+  };
+  return (
+    <Sheet title={`Which books did you finish in ${year}?`} onClose={onClose} zIndex={9000}>
+      <p style={{ fontFamily: BODY, fontSize: 14, color: P.mid, margin: "0 0 12px", lineHeight: 1.5 }}>
+        Some imports don't say when you finished a book. Tick the ones you finished this year and they'll count in your {year} in Review. Add the month if you remember it.
+      </p>
+      <input value={query} onChange={e => { setQuery(e.target.value); setLimit(60); }} placeholder="Search your books…" aria-label="Search your books"
+        style={{ width: "100%", boxSizing: "border-box", padding: "10px 12px", borderRadius: 10, border: `1px solid ${P.line}`, fontFamily: BODY, fontSize: 15, marginBottom: 8, background: "#fff" }} />
+      <label style={{ display: "flex", alignItems: "center", gap: 8, fontFamily: BODY, fontSize: 13, color: P.mid, marginBottom: 10, cursor: "pointer" }}>
+        <input type="checkbox" checked={includeAll} onChange={e => { setIncludeAll(e.target.checked); setLimit(60); }} />
+        Also show books not marked as finished
+      </label>
+      {shown.length === 0 ? (
+        <div style={{ fontFamily: BODY, fontSize: 14, color: P.soft, padding: "16px 0" }}>
+          {candidates.length === 0 ? (includeAll ? "Every book already has a finish date." : "Every finished book already has a date. Tick the box above to look through the rest.") : "No books match that search."}
+        </div>
+      ) : (
+        <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+          {shown.slice(0, limit).map(c => {
+            const id = `${c.type}::${c.key}`;
+            const on = id in picked;
+            return (
+              <div key={id} style={{ display: "flex", alignItems: "center", gap: 10, padding: "8px 4px", borderBottom: `1px solid ${P.line}` }}>
+                <input type="checkbox" checked={on} onChange={() => toggle(id)} aria-label={`Finished ${c.book.title} in ${year}`} style={{ width: 20, height: 20, flexShrink: 0 }} />
+                <div style={{ flex: 1, minWidth: 0 }} onClick={() => toggle(id)}>
+                  <div style={{ fontFamily: SERIF, fontWeight: 700, fontSize: 14, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{c.book.title}</div>
+                  <div style={{ fontFamily: BODY, fontSize: 12, color: P.soft, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{c.book.author}{!c.finished ? " · not marked finished" : ""}</div>
+                </div>
+                {on && (
+                  <select value={picked[id] ?? ""} onChange={e => setPicked(p => ({ ...p, [id]: e.target.value === "" ? null : Number(e.target.value) }))}
+                    aria-label="Month finished" style={{ fontFamily: BODY, fontSize: 13, padding: "5px 4px", borderRadius: 8, border: `1px solid ${P.line}`, background: "#fff", flexShrink: 0 }}>
+                    <option value="">Month?</option>
+                    {MONTHS.slice(0, lastMonth + 1).map((m, i) => <option key={m} value={i}>{m}</option>)}
+                  </select>
+                )}
+              </div>
+            );
+          })}
+          {shown.length > limit && (
+            <button onClick={() => setLimit(l => l + 60)} style={{ margin: "8px auto", padding: "8px 16px", borderRadius: 16, border: `1px solid ${P.line}`, background: "#fff", fontFamily: BODY, fontSize: 13, cursor: "pointer" }}>
+              Show more ({shown.length - limit} left)
+            </button>
+          )}
+        </div>
+      )}
+      <button onClick={save} disabled={!count}
+        style={{ position: "sticky", bottom: 0, width: "100%", marginTop: 12, padding: "13px", borderRadius: 12, border: "none", background: count ? P.accent : P.line, color: "#fff", fontFamily: SERIF, fontWeight: 700, fontSize: 15, cursor: count ? "pointer" : "default" }}>
+        {count ? `Add ${count} book${count === 1 ? "" : "s"} to ${year}` : "Tick the books you finished"}
+      </button>
+    </Sheet>
+  );
+}
+
+export function WrapCard({ books, pickerBooks, isPaid, onUpgrade, shareFile, refreshKey, onDatesChanged }) {
+  const now = new Date();
+  const season = yearInReviewSeason(now);
+  const canSee = isPaid || season;
   // In December and January, Year in Review leads; otherwise last month's wrap.
   const defaultYear = now.getMonth() === 0 ? now.getFullYear() - 1 : now.getFullYear();
-  const [kind, setKind] = useState(now.getMonth() === 11 || now.getMonth() === 0 ? "year" : "month");
+  const [kindChoice, setKind] = useState(season ? "year" : "month");
+  const kind = isPaid ? kindChoice : "year"; // free readers only get the seasonal Year in Review
   const lastMonth = new Date(now.getFullYear(), now.getMonth() - 1, 1);
   const [busy, setBusy] = useState(false);
+  const [catchUp, setCatchUp] = useState(false);
+  const [savedMsg, setSavedMsg] = useState("");
   const range = kind === "year" ? yearRange(defaultYear) : monthRange(lastMonth.getFullYear(), lastMonth.getMonth());
-  const s = useMemo(() => isPaid ? computeStats(books, ...range) : null, [isPaid, books, kind, refreshKey]); // eslint-disable-line react-hooks/exhaustive-deps
-  if (!isPaid) return null; // the locked stats card already explains what's included
+  const s = useMemo(() => canSee ? computeStats(books, ...range) : null, [canSee, books, kind, refreshKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  const undated = useMemo(() => canSee && kind === "year" ? booksToConfirm(pickerBooks || books).length : 0, [canSee, kind, pickerBooks, books, refreshKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!canSee) return null; // the locked stats card already explains what's included
 
   const title = kind === "year" ? `${defaultYear} in Review` : `${lastMonth.toLocaleString("en-US", { month: "long" })} Wrap`;
   const lines = [
@@ -629,10 +711,12 @@ export function WrapCard({ books, isPaid, onUpgrade, shareFile, refreshKey }) {
     <div style={{ ...card, background: "linear-gradient(160deg, #3A2A1A, #6B4E32)", color: P.paper, border: "1px solid #C9A96E" }}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
         <div style={{ fontFamily: SERIF, fontWeight: 700, fontSize: 18 }}>✨ {title}</div>
-        <div style={{ display: "flex", gap: 6 }}>
-          <Chip active={kind === "month"} onClick={() => setKind("month")} accent="#C9A96E">Month</Chip>
-          <Chip active={kind === "year"} onClick={() => setKind("year")} accent="#C9A96E">Year</Chip>
-        </div>
+        {isPaid ? (
+          <div style={{ display: "flex", gap: 6 }}>
+            <Chip active={kind === "month"} onClick={() => setKind("month")} accent="#C9A96E">Month</Chip>
+            <Chip active={kind === "year"} onClick={() => setKind("year")} accent="#C9A96E">Year</Chip>
+          </div>
+        ) : <span style={{ fontFamily: BODY, fontSize: 12, color: "#E8D5B0" }}>Free this season</span>}
       </div>
       <div style={{ display: "flex", alignItems: "baseline", gap: 10, margin: "10px 0" }}>
         <span style={{ fontFamily: SERIF, fontSize: 46, fontWeight: 700, color: "#C9A96E" }}>{s.booksFinished}</span>
@@ -645,6 +729,19 @@ export function WrapCard({ books, isPaid, onUpgrade, shareFile, refreshKey }) {
         style={{ padding: "9px 18px", borderRadius: 18, border: "none", background: "#C9A96E", color: "#3A2A1A", fontFamily: SERIF, fontWeight: 700, fontSize: 14, cursor: busy || s.booksFinished === 0 ? "default" : "pointer", opacity: s.booksFinished === 0 ? 0.5 : 1 }}>
         {busy ? "Making your card…" : "📤 Share as image"}
       </button>
+      {kind === "year" && (undated > 0 || s.booksFinished === 0) && (
+        <button onClick={() => { setSavedMsg(""); setCatchUp(true); }}
+          style={{ display: "block", marginTop: 12, padding: 0, border: "none", background: "none", color: "#E8D5B0", fontFamily: BODY, fontSize: 14, textDecoration: "underline", cursor: "pointer", textAlign: "left" }}>
+          {s.booksFinished === 0 ? `📚 Add the books you finished in ${defaultYear}` : `📚 Missing some? Add more books you finished in ${defaultYear}`}
+        </button>
+      )}
+      {savedMsg && <div role="status" style={{ marginTop: 8, fontFamily: BODY, fontSize: 13, color: "#E8D5B0" }}>{savedMsg}</div>}
+      {/* Drawn on <body> so the page's floating Back and scroll-up buttons can't sit on top of it. */}
+      {catchUp && createPortal(
+        <YearCatchUpSheet year={defaultYear} books={pickerBooks || books} onClose={() => setCatchUp(false)}
+          onSaved={(n) => { setCatchUp(false); setSavedMsg(`Added ${n} book${n === 1 ? "" : "s"} to your ${defaultYear}.`); onDatesChanged && onDatesChanged(); }} />,
+        document.body
+      )}
     </div>
   );
 }
