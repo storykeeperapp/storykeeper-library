@@ -2,6 +2,8 @@
 // Needs supabase-phase3-buddy-reads-recs-migration.sql. Until it has run, both sections
 // show a short "coming soon" note instead of failing.
 import React, { useState, useEffect, useCallback } from "react";
+import { useBlocks, notBlocked } from "../community/blocks.js";
+import { ModActions } from "../community/ModActions.jsx";
 
 const SERIF = '"Palatino Linotype", Palatino, serif';
 const BODY = "Georgia, serif";
@@ -196,6 +198,7 @@ function JoinBuddyRead({ sb, username, th, onDone, onCancel }) {
 }
 
 function BuddyReadDetail({ sb, authUser, username, read, th, onBack, onChanged }) {
+  useBlocks(); // re-render when the reader blocks or unblocks someone
   const members = read.buddy_read_members || [];
   const me = members.find(m => m.user_id === authUser.id) || { current_chapter: 0 };
   const total = read.total_chapters || 0;
@@ -292,12 +295,14 @@ function BuddyReadDetail({ sb, authUser, username, read, th, onBack, onChanged }
       {Object.keys(byChapter).map(Number).sort((a, b) => a - b).map(ch => (
         <div key={ch} style={{ marginBottom: 8 }}>
           <div style={{ fontSize: 12, color: th.textSoft, textTransform: "uppercase", letterSpacing: 0.6, margin: "6px 0 4px" }}>{ch === 0 ? "Before starting" : `Chapter ${ch}`}</div>
-          {byChapter[ch].map(c => (
+          {byChapter[ch].filter(notBlocked).map(c => (
             <div key={c.id} style={{ padding: "6px 10px", borderLeft: `3px solid ${th.accent}`, background: th.bg, borderRadius: "0 8px 8px 0", marginBottom: 4 }}>
               <div style={{ fontSize: 12, color: th.textSoft }}>{c.user_id === authUser.id ? "You" : (c.username || "Reader")} · {fmtDay(c.created_at)}
                 {c.user_id === authUser.id && <button onClick={() => del(c.id)} style={{ background: "none", border: "none", color: th.textSoft, cursor: "pointer", fontSize: 12, marginLeft: 6 }}>Delete</button>}
               </div>
               <div style={{ fontSize: 14, whiteSpace: "pre-wrap" }}>{c.body}</div>
+              <ModActions sb={sb} authUser={authUser} myUsername={username} item={c} contentType="buddy_comment" context={read.title || "buddy read"}
+                color={th.textSoft} style={{ marginTop: 4 }} />
             </div>
           ))}
         </div>

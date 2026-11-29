@@ -6,6 +6,8 @@ import { Capacitor } from "@capacitor/core";
 import { startReread, getDnf, saveDnf, clearDnf, updateLatestSession, addManualSession, getSessions, TRACKING_SYNC_KEYS } from "./tracking/store.js";
 import { CopiesSection, QuotesSection, CollectionPanel } from "./tracking/CollectorUI.jsx";
 import { BuddyReadsSection, RecommendationsSection } from "./tracking/SocialUI.jsx";
+import { loadBlocks, useBlocks, notBlocked } from "./community/blocks.js";
+import { BlockButton, ModActions, BlockedReadersList } from "./community/ModActions.jsx";
 import { DnfSheet, DnfBanner, SessionDetailsSheet, ManualSessionSheet, ReadHistory, GoalsAndStreak, Achievements, AdvancedStats, WrapCard, sessionDetailText, yearInReviewSeason } from "./tracking/TrackingUI.jsx";
 
 // Module-level background task bus — survives component unmounts
@@ -16047,6 +16049,7 @@ function BotmSpoiler({ spoiler, children }) {
 function BotmDiscussionBoard({ botm, authUser, supabaseRef, onOpenBookClub, onAddToTBR }) {
   const board = `botm-${botm.month}`;
   const sb = supabaseRef?.current;
+  useBlocks(); // re-render when the reader blocks or unblocks someone
   const isAdmin = authUser?.email === ADMIN_EMAIL;
   const [threads, setThreads] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -16251,10 +16254,12 @@ function BotmDiscussionBoard({ botm, authUser, supabaseRef, onOpenBookClub, onAd
                   {reported.has(activeThread.id) ? "Reported" : "Report"}
                 </button>
               )}
+              <BlockButton sb={sb} authUser={authUser} userId={activeThread.user_id} username={activeThread.username} style={small}
+                onBlocked={() => setActiveThread(null)} />
             </div>
           </div>
           {replies.length === 0 && <div style={{ fontSize: 13, color: "#6B4C2A" }}>No replies yet.</div>}
-          {replies.map(r => (
+          {replies.filter(notBlocked).map(r => (
             <div key={r.id} style={{ ...card, padding: 12 }}>
               <BotmSpoiler spoiler={r.spoiler}>
                 <div style={{ fontSize: 14, lineHeight: 1.6, whiteSpace: "pre-wrap" }}>{r.content}</div>
@@ -16265,6 +16270,7 @@ function BotmDiscussionBoard({ botm, authUser, supabaseRef, onOpenBookClub, onAd
                 {authUser && authUser.id !== r.user_id && (
                   <button onClick={() => report(r.id, "botm_reply", r.content, r.username)} style={small}>{reported.has(r.id) ? "Reported" : "Report"}</button>
                 )}
+                <BlockButton sb={sb} authUser={authUser} userId={r.user_id} username={r.username} style={small} />
               </div>
             </div>
           ))}
@@ -16286,7 +16292,7 @@ function BotmDiscussionBoard({ botm, authUser, supabaseRef, onOpenBookClub, onAd
           {threads.length === 0 && (
             <div style={{ fontSize: 14, color: "#6B4C2A" }}>The discussion for this month opens soon.</div>
           )}
-          {threads.map(t => (
+          {threads.filter(notBlocked).map(t => (
             <button key={t.id} onClick={() => openThread(t)} style={{ ...card, textAlign: "left", cursor: "pointer", fontFamily: '"Palatino Linotype", Palatino, serif', color: "#3A2A1A" }}>
               <div style={{ fontSize: 11, letterSpacing: 1, textTransform: "uppercase", color: "#8B5E3C", marginBottom: 4 }}>
                 {t.pinned ? "📌 " : ""}{botmStageLabel(t.stage)}
@@ -16757,6 +16763,7 @@ const POST_TYPES = [
 ];
 
 function GenreGroupPage({ genre, authUser, userTier: userTierProp, supabaseRef, onClose, onOpenSubscription }) {
+  useBlocks(); // re-render when the reader blocks or unblocks someone
   const th = SK_THEMES[localStorage.getItem("sk_theme") || "firelight"] || SK_THEMES.firelight;
   const userTier = userTierProp || localStorage.getItem("sk_user_tier") || "reluctant";
   // Genre groups are free to read and post in for anyone signed in (build 36).
@@ -17252,7 +17259,7 @@ function GenreGroupPage({ genre, authUser, userTier: userTierProp, supabaseRef, 
               <div style={{ textAlign: "center", color: th.textSoft, fontStyle: "italic", padding: 32 }}>
                 {filterType === "all" ? "No posts yet. Be the first!" : `No ${filterType} posts yet.`}
               </div>
-            ) : filteredPosts.map(post => {
+            ) : filteredPosts.filter(notBlocked).map(post => {
               const pt = POST_TYPES.find(t => t.id === post.post_type) || POST_TYPES[0];
               const liked = likedPosts.has(post.id);
               return (
@@ -17300,11 +17307,13 @@ function GenreGroupPage({ genre, authUser, userTier: userTierProp, supabaseRef, 
                         {reported.has(post.id) ? "✓ Reported" : "⚑ Report"}
                       </button>
                     )}
+                    <BlockButton sb={supabaseRef.current} authUser={authUser} userId={post.user_id} username={post.username} color={th.textSoft}
+                      style={{ fontFamily: '"Palatino Linotype", Palatino, serif', marginLeft: authUser && post.user_id !== authUser.id ? 0 : "auto" }} />
                   </div>
 
                   {expandedPost === post.id && (
                     <div style={{ marginTop: 12, paddingTop: 12, borderTop: `1px solid ${th.border}` }}>
-                      {(comments[post.id] || []).map(c => (
+                      {(comments[post.id] || []).filter(notBlocked).map(c => (
                         <div key={c.id} style={{ marginBottom: 10, paddingLeft: 12, borderLeft: `2px solid ${th.border}` }}>
                           <span style={{ fontWeight: 700, color: th.accent, fontSize: 13 }}>@{c.username}</span>
                           <span style={{ fontSize: 11, color: th.textSoft, marginLeft: 6 }}>{new Date(c.created_at).toLocaleDateString()}</span>
@@ -17317,6 +17326,8 @@ function GenreGroupPage({ genre, authUser, userTier: userTierProp, supabaseRef, 
                               {reported.has(c.id) ? "✓" : "⚑"}
                             </button>
                           )}
+                          <BlockButton sb={supabaseRef.current} authUser={authUser} userId={c.user_id} username={c.username} color={th.textSoft}
+                            style={{ fontSize: 11, float: "right", marginRight: 10, fontFamily: '"Palatino Linotype", Palatino, serif' }} />
                           <div style={{ color: th.text, fontSize: 13, lineHeight: 1.5, marginTop: 2 }}>{c.content}</div>
                         </div>
                       ))}
@@ -17357,6 +17368,8 @@ function GenreGroupPage({ genre, authUser, userTier: userTierProp, supabaseRef, 
                       @{activeThread.username} · {new Date(activeThread.created_at).toLocaleDateString()}
                     </div>
                     <div style={{ color: th.text, fontSize: 14, lineHeight: 1.7 }}>{activeThread.content}</div>
+                    <ModActions sb={supabaseRef.current} authUser={authUser} myUsername={username} item={activeThread} contentType="group_discussion" context={genre}
+                      color={th.textSoft} style={{ marginTop: 10 }} />
                   </div>
                   <div style={{ fontWeight: 700, color: th.text, fontSize: 14, margin: "16px 0 10px" }}>
                     Replies ({activeThread.reply_count || 0})
@@ -17366,7 +17379,7 @@ function GenreGroupPage({ genre, authUser, userTier: userTierProp, supabaseRef, 
                       No replies yet — be the first to respond!
                     </div>
                   )}
-                  {threadReplies.map(r => (
+                  {threadReplies.filter(notBlocked).map(r => (
                     <div key={r.id} style={{ ...cardStyle, marginBottom: 8 }}>
                       <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 6 }}>
                         <span style={{ fontWeight: 700, color: th.accent, fontSize: 13 }}>@{r.username}</span>
@@ -17378,6 +17391,8 @@ function GenreGroupPage({ genre, authUser, userTier: userTierProp, supabaseRef, 
                         </div>
                       </div>
                       <div style={{ color: th.text, fontSize: 13, lineHeight: 1.6 }}>{r.content}</div>
+                      <ModActions sb={supabaseRef.current} authUser={authUser} myUsername={username} item={r} contentType="group_discussion_reply" context={genre}
+                        color={th.textSoft} style={{ marginTop: 8 }} />
                     </div>
                   ))}
                   {canPost && isMember && (
@@ -17430,7 +17445,7 @@ function GenreGroupPage({ genre, authUser, userTier: userTierProp, supabaseRef, 
                     <div style={{ textAlign: "center", color: th.textSoft, fontStyle: "italic", padding: 32 }}>
                       No discussions yet. Start one!
                     </div>
-                  ) : discussions.map(disc => (
+                  ) : discussions.filter(notBlocked).map(disc => (
                     <div key={disc.id} style={{ marginBottom: 10 }}>
                       <div style={{ ...cardStyle, cursor: "pointer" }} onClick={() => loadThread(disc)}>
                         <div style={{ display: "flex", alignItems: "flex-start", gap: 8, marginBottom: 4 }}>
@@ -17491,6 +17506,7 @@ function GenreGroupPage({ genre, authUser, userTier: userTierProp, supabaseRef, 
 }
 
 function BookClubPage({ genre, authUser, userTier: userTierProp, supabaseRef, onClose, onOpenSubscription }) {
+  useBlocks(); // re-render when the reader blocks or unblocks someone
   const th = SK_THEMES[localStorage.getItem("sk_theme") || "firelight"] || SK_THEMES.firelight;
   const userTier = userTierProp || localStorage.getItem("sk_user_tier") || "reluctant";
   const hasAccess = authUser && tierAtLeast(userTier, "storykeeper");
@@ -18380,7 +18396,7 @@ function BookClubPage({ genre, authUser, userTier: userTierProp, supabaseRef, on
                 </div>
               )}
 
-              {posts.map(post => (
+              {posts.filter(notBlocked).map(post => (
                 <div key={post.id} style={cardStyle}>
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 6 }}>
                     <span style={{ fontWeight: 700, color: th.accent, fontSize: 14 }}>@{post.username}</span>
@@ -18406,11 +18422,13 @@ function BookClubPage({ genre, authUser, userTier: userTierProp, supabaseRef, on
                         {reportedBC.has(post.id) ? "✓ Reported" : "⚑ Report"}
                       </button>
                     )}
+                    <BlockButton sb={supabaseRef.current} authUser={authUser} userId={post.user_id} username={post.username} color={th.textSoft}
+                      style={{ fontFamily: '"Palatino Linotype", Palatino, serif' }} />
                   </div>
 
                   {expandedPost === post.id && (
                     <div style={{ marginTop: 10, paddingLeft: 12, borderLeft: `2px solid ${th.border}` }}>
-                      {(postReplies[post.id] || []).map(r => (
+                      {(postReplies[post.id] || []).filter(notBlocked).map(r => (
                         <div key={r.id} style={{ marginBottom: 8 }}>
                           <span style={{ fontWeight: 700, color: th.accent, fontSize: 13 }}>@{r.username}</span>
                           <span style={{ fontSize: 12, color: th.textSoft, marginLeft: 6 }}>{new Date(r.created_at).toLocaleDateString()}</span>
@@ -18423,6 +18441,8 @@ function BookClubPage({ genre, authUser, userTier: userTierProp, supabaseRef, on
                               {reportedBC.has(r.id) ? "✓" : "⚑"}
                             </button>
                           )}
+                          <BlockButton sb={supabaseRef.current} authUser={authUser} userId={r.user_id} username={r.username} color={th.textSoft}
+                            style={{ fontSize: 11, float: "right", marginRight: 10, fontFamily: '"Palatino Linotype", Palatino, serif' }} />
                           <div style={{ color: th.text, fontSize: 13, lineHeight: 1.5, marginTop: 2 }}>{r.content}</div>
                         </div>
                       ))}
@@ -18463,6 +18483,8 @@ function BookClubPage({ genre, authUser, userTier: userTierProp, supabaseRef, on
                       @{activeThreadBC.username} · {new Date(activeThreadBC.created_at).toLocaleDateString()}
                     </div>
                     <div style={{ color: th.text, fontSize: 14, lineHeight: 1.7 }}>{activeThreadBC.content}</div>
+                    <ModActions sb={supabaseRef.current} authUser={authUser} myUsername={username} item={activeThreadBC} contentType="book_club_discussion" context={genre}
+                      color={th.textSoft} style={{ marginTop: 10 }} />
                   </div>
                   <div style={{ fontWeight: 700, color: th.text, fontSize: 14, margin: "16px 0 10px" }}>
                     Replies ({activeThreadBC.reply_count || 0})
@@ -18472,7 +18494,7 @@ function BookClubPage({ genre, authUser, userTier: userTierProp, supabaseRef, on
                       No replies yet — be the first to respond!
                     </div>
                   )}
-                  {threadRepliesBC.map(r => (
+                  {threadRepliesBC.filter(notBlocked).map(r => (
                     <div key={r.id} style={{ ...cardStyle, marginBottom: 8 }}>
                       <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 6 }}>
                         <span style={{ fontWeight: 700, color: th.accent, fontSize: 13 }}>@{r.username}</span>
@@ -18484,6 +18506,8 @@ function BookClubPage({ genre, authUser, userTier: userTierProp, supabaseRef, on
                         </div>
                       </div>
                       <div style={{ color: th.text, fontSize: 13, lineHeight: 1.6 }}>{r.content}</div>
+                      <ModActions sb={supabaseRef.current} authUser={authUser} myUsername={username} item={r} contentType="book_club_discussion_reply" context={genre}
+                        color={th.textSoft} style={{ marginTop: 8 }} />
                     </div>
                   ))}
                   {authUser && username && (
@@ -18536,7 +18560,7 @@ function BookClubPage({ genre, authUser, userTier: userTierProp, supabaseRef, on
                     <div style={{ textAlign: "center", color: th.textSoft, fontStyle: "italic", padding: 32 }}>
                       No discussions yet. Start one!
                     </div>
-                  ) : discussionsBC.map(disc => (
+                  ) : discussionsBC.filter(notBlocked).map(disc => (
                     <div key={disc.id} style={{ marginBottom: 10 }}>
                       <div style={{ ...cardStyle, cursor: "pointer" }} onClick={() => loadThreadBC(disc)}>
                         <div style={{ display: "flex", alignItems: "flex-start", gap: 8, marginBottom: 4 }}>
@@ -19558,6 +19582,13 @@ function AdminDashboard({ authUser, supabaseRef, onClose }) {
       group_comment: "group_comments",
       book_club_post: "book_club_posts",
       book_club_reply: "book_club_replies",
+      botm_discussion: "group_discussions",
+      botm_reply: "group_discussion_replies",
+      group_discussion: "group_discussions",
+      group_discussion_reply: "group_discussion_replies",
+      book_club_discussion: "book_club_discussions",
+      book_club_discussion_reply: "book_club_discussion_replies",
+      buddy_comment: "buddy_read_comments",
     };
     const table = tableMap[report.content_type];
     if (table) await supabaseRef.current.from(table).delete().eq("id", report.content_id);
@@ -20608,6 +20639,7 @@ function StoryKeeperApp() {
       const user = session?.user ?? null;
       setAuthUser(user);
       if (user) markTestDeviceIfAdmin(user.email);
+      if (event === "INITIAL_SESSION" || event === "SIGNED_IN" || event === "SIGNED_OUT") loadBlocks(sb, user);
       // One "app_opened" per device per day: the baseline for retention and for how many
       // readers reach the paywall at all. On phones the saved sign-in often arrives a moment
       // after start-up (INITIAL_SESSION with no user, then SIGNED_IN), so wait briefly for it
@@ -22009,6 +22041,8 @@ function StoryKeeperApp() {
               )}
               <div style={{ fontSize: 11, color: th.textSoft, marginTop: 6, fontStyle: "italic" }}>Customize your genre shelves and home screen (Premium feature)</div>
             </div>
+
+            {authUser && <BlockedReadersList sb={supabaseRef.current} th={th} />}
 
             {/* Account Settings */}
             {authUser && (
