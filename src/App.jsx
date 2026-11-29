@@ -20474,6 +20474,23 @@ function StoryKeeperApp() {
   // Runs one full pull-then-push sync. If a sync is already running, or one just finished
   // within the last 5s (e.g. INITIAL_SESSION and SIGNED_IN both firing for the same load),
   // this reuses/skips instead of doing the whole network round-trip twice.
+  // Records the day's "app_opened" once per device per day (see the auth listener and the
+  // return-to-foreground handler below).
+  const openLogTimerRef = useRef(null);
+  const logDailyOpen = (user) => {
+    try {
+      const today = new Date().toISOString().slice(0, 10);
+      if (localStorage.getItem("sk_last_open_logged") === today) return;
+      localStorage.setItem("sk_last_open_logged", today);
+      trackEvent("app_opened", {
+        signed_in: !!user,
+        tier: normalizeTier(localStorage.getItem("sk_user_tier")),
+        books: getUserBooksSync().length,
+        platform: Capacitor.isNativePlatform() ? "native" : "web",
+      }, user?.id);
+    } catch {}
+  };
+
   const runFullSync = (user) => {
     if (fullSyncInFlightRef.current) return fullSyncInFlightRef.current;
     if (Date.now() - lastFullSyncAtRef.current < 5000) return Promise.resolve();
@@ -20495,6 +20512,10 @@ function StoryKeeperApp() {
   // Full sync (pull then push) when app comes back into focus
   useEffect(() => {
     const handleVisibility = () => {
+      // Phones usually resume the app instead of restarting it, so a new day's first
+      // return to the foreground counts as that day's open. (Skipped while start-up is
+      // still waiting for the saved sign-in.)
+      if (document.visibilityState === "visible" && !openLogTimerRef.current) logDailyOpen(authUser);
       if (document.visibilityState === "visible" && authUser && isSyncTier(authUser)) {
         runFullSync(authUser);
       }
@@ -20588,20 +20609,27 @@ function StoryKeeperApp() {
       setAuthUser(user);
       if (user) markTestDeviceIfAdmin(user.email);
       // One "app_opened" per device per day: the baseline for retention and for how many
-      // readers reach the paywall at all.
+      // readers reach the paywall at all. On phones the saved sign-in often arrives a moment
+      // after start-up (INITIAL_SESSION with no user, then SIGNED_IN), so wait briefly for it
+      // instead of recording a signed-in reader as signed out.
       if (event === "INITIAL_SESSION") {
-        try {
-          const today = new Date().toISOString().slice(0, 10);
-          if (localStorage.getItem("sk_last_open_logged") !== today) {
-            localStorage.setItem("sk_last_open_logged", today);
-            trackEvent("app_opened", {
-              signed_in: !!user,
-              tier: normalizeTier(localStorage.getItem("sk_user_tier")),
-              books: getUserBooksSync().length,
-              platform: Capacitor.isNativePlatform() ? "native" : "web",
-            }, user?.id);
-          }
-        } catch {}
+        clearTimeout(openLogTimerRef.current);
+        if (user) logDailyOpen(user);
+        else openLogTimerRef.current = setTimeout(async () => {
+          // The session can also load without a SIGNED_IN event, so look it up before
+          // logging the open as signed out (getSession can hang, hence the 3-second cap).
+          let late = null;
+          try {
+            const r = await Promise.race([sb.auth.getSession(), new Promise(res => setTimeout(() => res(null), 3000))]);
+            late = r?.data?.session?.user ?? null;
+          } catch {}
+          openLogTimerRef.current = null;
+          logDailyOpen(late);
+        }, 6000);
+      } else if (user && openLogTimerRef.current && (event === "SIGNED_IN" || event === "TOKEN_REFRESHED")) {
+        clearTimeout(openLogTimerRef.current);
+        openLogTimerRef.current = null;
+        logDailyOpen(user);
       }
       if (user) {
         if (isLifetimeEmail(user.email)) {
