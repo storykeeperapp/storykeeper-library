@@ -5283,7 +5283,7 @@ function BarcodeScannerModal({ onDetected, onDetectedMultiple, onClose }) {
   );
 }
 
-function AddToLibraryModal({ onClose, th, onOpenSubscription, initialSelected, userTier }) {
+function AddToLibraryModal({ onClose, th, onOpenSubscription, initialSelected, userTier, startWithScanner = false }) {
   const [query, setQuery] = useState("");
   const [results, setResults] = useState([]);
   const [allResults, setAllResults] = useState([]);
@@ -5296,7 +5296,7 @@ function AddToLibraryModal({ onClose, th, onOpenSubscription, initialSelected, u
   const [msg, setMsg] = useState("");
   const [added, setAdded] = useState(false);
   const [showLimitWarning, setShowLimitWarning] = useState(false);
-  const [showScanner, setShowScanner] = useState(false);
+  const [showScanner, setShowScanner] = useState(startWithScanner);
   const [scannedIsbn, setScannedIsbn] = useState("");
   const [choiceBook, setChoiceBook] = useState(null);
   const [multiScanBooks, setMultiScanBooks] = useState(null); // array while reviewing, null when closed
@@ -11452,6 +11452,8 @@ function PlatformPage({ onClose, onAddManually, mediaType, th, themeKey, isAdmin
           marginBottom: 24,
         }}>Connect your reading platforms to import your library</p>
 
+        {/* Clean-up tools only help once there are books; a new reader should see the imports first. */}
+        {getUserBooksSync().length > 0 && (<>
         {/* Enrich Library */}
         <div style={{
           background: th.bgMuted,
@@ -11854,6 +11856,7 @@ function PlatformPage({ onClose, onAddManually, mediaType, th, themeKey, isAdmin
             )}
           </div>
         </div>
+        </>)}
 
         {/* Kindle Documents Importer */}
         {(() => {
@@ -12755,7 +12758,7 @@ function PlatformPage({ onClose, onAddManually, mediaType, th, themeKey, isAdmin
         })()}
 
         {/* Clear imported books */}
-        <div style={{
+        {getUserBooksSync().length > 0 && <div style={{
           background: th.bgMuted,
           border: `1px solid ${th.border}`,
           borderRadius: 10,
@@ -12809,7 +12812,7 @@ function PlatformPage({ onClose, onAddManually, mediaType, th, themeKey, isAdmin
           >
             🗑️ Clear Now
           </button>
-        </div>
+        </div>}
 
         {/* Mobile-friendly import section */}
         <div style={{ marginBottom: 40 }}>
@@ -15031,142 +15034,54 @@ function OnboardingWelcome({ onGetStarted, onSignIn, onSkip }) {
   );
 }
 
-function NewUserOnboarding({ userName, onImportGoodreads, onAddManually, onDismiss }) {
+// Shown to signed-in readers whose library is still empty (see the firstBooks effect in
+// StoryKeeperApp). One screen, three ways in — the old multi-step onboarding only appeared
+// on the email-confirmation link, which opens the website, so most app sign-ups never saw it.
+function FirstBooksPrompt({ userName, onImport, onScan, onSearch, onDismiss }) {
   const th = SK_THEMES[localStorage.getItem("sk_theme") || "firelight"] || SK_THEMES.firelight;
-  const isNativeApp = Capacitor.isNativePlatform();
-  const [step, setStep] = React.useState(0);
-
-  const steps = [
-    {
-      emoji: "🎉",
-      title: `Welcome to StoryKeeper${userName ? `, ${userName}` : ""}!`,
-      body: "Your cozy reading home is ready. Let's get your first books on the shelf — it only takes a minute.",
-      actions: (
-        <button onClick={() => setStep(1)} style={{
-          width: "100%", padding: "14px", borderRadius: 10, fontSize: 15,
-          border: "none", background: th.accent, color: th.bg, cursor: "pointer",
-          fontFamily: '"Palatino Linotype", Palatino, serif', fontWeight: 700,
-        }}>Let's go →</button>
-      ),
-    },
-    {
-      emoji: "📥",
-      title: "How would you like to add your books?",
-      body: "Choose the option that works best for you. You can always add more ways later.",
-      actions: (
-        <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-          <button onClick={onImportGoodreads} style={{
-            width: "100%", padding: "14px 18px", borderRadius: 10, fontSize: 14,
-            border: "none", background: th.accent, color: th.bg, cursor: "pointer",
-            fontFamily: '"Palatino Linotype", Palatino, serif', fontWeight: 700,
-            display: "flex", alignItems: "center", gap: 12, textAlign: "left",
-          }}>
-            <span style={{ fontSize: 28 }}>📗</span>
-            <div>
-              <div style={{ fontWeight: 700 }}>Import from Goodreads</div>
-              <div style={{ fontSize: 11, fontWeight: 400, opacity: 0.85 }}>Fastest — brings in your whole library at once</div>
-            </div>
-          </button>
-
-          <button onClick={() => isNativeApp ? onImportGoodreads() : setStep(2)} style={{
-            width: "100%", padding: "14px 18px", borderRadius: 10, fontSize: 14,
-            border: `1.5px solid ${th.accent}55`, background: th.bgMuted, color: th.text, cursor: "pointer",
-            fontFamily: '"Palatino Linotype", Palatino, serif', fontWeight: 600,
-            display: "flex", alignItems: "center", gap: 12, textAlign: "left",
-          }}>
-            <span style={{ fontSize: 28 }}>📱</span>
-            <div>
-              <div style={{ fontWeight: 700 }}>Import from Kindle or Audible</div>
-              <div style={{ fontSize: 11, fontWeight: 400, opacity: 0.7 }}>{isNativeApp ? "Opens right inside the app — no desktop needed" : "Best done on a desktop browser"}</div>
-            </div>
-          </button>
-
-          <button onClick={onAddManually} style={{
-            width: "100%", padding: "14px 18px", borderRadius: 10, fontSize: 14,
-            border: `1.5px solid ${th.accent}55`, background: th.bgMuted, color: th.text, cursor: "pointer",
-            fontFamily: '"Palatino Linotype", Palatino, serif', fontWeight: 600,
-            display: "flex", alignItems: "center", gap: 12, textAlign: "left",
-          }}>
-            <span style={{ fontSize: 28 }}>✏️</span>
-            <div>
-              <div style={{ fontWeight: 700 }}>Add books manually</div>
-              <div style={{ fontSize: 11, fontWeight: 400, opacity: 0.7 }}>Search by title or scan a barcode</div>
-            </div>
-          </button>
-        </div>
-      ),
-    },
-    {
-      emoji: "💻",
-      title: "Kindle & Audible import needs a desktop",
-      body: "For the best experience importing from Kindle or Audible, open StoryKeeper on a desktop or laptop browser. Want us to send you a reminder?",
-      actions: (
-        <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-          <a href="mailto:?subject=Finish%20setting%20up%20StoryKeeper&body=Open%20thestorykeeper.co%2Fapp%20on%20your%20desktop%20to%20import%20your%20Kindle%20or%20Audible%20library!" style={{
-            display: "block", width: "100%", padding: "14px", borderRadius: 10, fontSize: 14, boxSizing: "border-box",
-            border: "none", background: th.accent, color: th.bg, cursor: "pointer", textAlign: "center", textDecoration: "none",
-            fontFamily: '"Palatino Linotype", Palatino, serif', fontWeight: 700,
-          }}>📧 Email me a reminder</a>
-          <button onClick={onAddManually} style={{
-            width: "100%", padding: "12px", borderRadius: 10, fontSize: 13,
-            border: `1.5px solid ${th.accent}55`, background: "transparent", color: th.textMid, cursor: "pointer",
-            fontFamily: '"Palatino Linotype", Palatino, serif',
-          }}>Add a few books manually for now</button>
-        </div>
-      ),
-    },
-  ];
-
-  const current = steps[step];
-
+  const font = '"Palatino Linotype", Palatino, serif';
+  const choice = (emoji, title, sub, onClick, primary) => (
+    <button onClick={onClick} style={{
+      width: "100%", padding: "14px 18px", borderRadius: 12, fontSize: 14, fontFamily: font,
+      border: primary ? "none" : `1.5px solid ${th.accent}55`,
+      background: primary ? th.accent : th.bgMuted, color: primary ? th.bg : th.text,
+      cursor: "pointer", display: "flex", alignItems: "center", gap: 14, textAlign: "left",
+    }}>
+      <span style={{ fontSize: 28, lineHeight: 1 }} aria-hidden="true">{emoji}</span>
+      <span>
+        <span style={{ display: "block", fontWeight: 700, fontSize: 15 }}>{title}</span>
+        <span style={{ display: "block", fontSize: 12, opacity: primary ? 0.9 : 0.75, marginTop: 2 }}>{sub}</span>
+      </span>
+    </button>
+  );
   return (
-    <div style={{
-      position: "fixed", inset: 0, zIndex: 9800,
-      background: "rgba(20,10,4,0.75)", backdropFilter: "blur(4px)",
+    <div role="dialog" aria-modal="true" aria-labelledby="first-books-title" style={{
+      position: "fixed", inset: 0, zIndex: 9800, background: "rgba(20,10,4,0.75)", backdropFilter: "blur(4px)",
       display: "flex", alignItems: "center", justifyContent: "center", padding: 20,
     }}>
       <div style={{
-        background: th.bg, borderRadius: 20, padding: 32, width: "100%", maxWidth: 420,
-        boxShadow: "0 20px 60px rgba(0,0,0,0.5)",
-        fontFamily: '"Palatino Linotype", Palatino, serif',
-        position: "relative",
+        background: th.bg, borderRadius: 20, padding: "32px 24px 22px", width: "100%", maxWidth: 420,
+        boxShadow: "0 20px 60px rgba(0,0,0,0.5)", fontFamily: font,
+        maxHeight: "calc(100vh - 40px)", overflowY: "auto",
       }}>
-        {/* Skip */}
+        <div style={{ textAlign: "center", marginBottom: 22 }}>
+          <div style={{ fontSize: 46, marginBottom: 10 }} aria-hidden="true">📚</div>
+          <h2 id="first-books-title" style={{ margin: "0 0 10px", fontSize: 21, color: th.text, lineHeight: 1.3, fontFamily: font }}>
+            Let's fill your shelves{userName ? `, ${userName}` : ""}
+          </h2>
+          <p style={{ margin: 0, fontSize: 14, color: th.textMid, lineHeight: 1.6 }}>
+            StoryKeeper comes alive once your books are on it. Pick the easiest way to start. You can add more ways any time.
+          </p>
+        </div>
+        <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+          {choice("📥", "Import from your book apps", "Kindle, Audible, Goodreads, Kobo, StoryGraph and more", onImport, true)}
+          {choice("📷", "Scan a book's barcode", "Point your camera at the back of a physical book", onScan)}
+          {choice("🔎", "Search for a book", "Add any title by name or author", onSearch)}
+        </div>
         <button onClick={onDismiss} style={{
-          position: "absolute", top: 14, right: 16,
-          background: "none", border: "none", color: th.textSoft, fontSize: 12,
-          cursor: "pointer", fontFamily: '"Palatino Linotype", Palatino, serif',
-        }}>Skip</button>
-
-        {/* Step indicator */}
-        <div style={{ display: "flex", gap: 6, marginBottom: 24 }}>
-          {steps.map((_, i) => (
-            <div key={i} style={{
-              height: 3, borderRadius: 2, flex: 1,
-              background: i <= step ? th.accent : th.textSoft + "33",
-              transition: "background 0.3s",
-            }} />
-          ))}
-        </div>
-
-        {/* Content */}
-        <div style={{ textAlign: "center", marginBottom: 28 }}>
-          <div style={{ fontSize: 48, marginBottom: 14 }}>{current.emoji}</div>
-          <h2 style={{ margin: "0 0 12px", fontSize: 20, color: th.text, lineHeight: 1.3 }}>{current.title}</h2>
-          <p style={{ margin: 0, fontSize: 13, color: th.textMid, lineHeight: 1.7 }}>{current.body}</p>
-        </div>
-
-        {/* Actions */}
-        {current.actions}
-
-        {/* Back */}
-        {step > 0 && (
-          <button onClick={() => setStep(s => s - 1)} style={{
-            display: "block", margin: "12px auto 0", background: "none", border: "none",
-            color: th.textSoft, fontSize: 12, cursor: "pointer",
-            fontFamily: '"Palatino Linotype", Palatino, serif',
-          }}>← Back</button>
-        )}
+          display: "block", margin: "16px auto 0", background: "none", border: "none", padding: "8px 12px",
+          color: th.textSoft, fontSize: 13, cursor: "pointer", fontFamily: font,
+        }}>Not now</button>
       </div>
     </div>
   );
@@ -20723,7 +20638,7 @@ function StoryKeeperApp() {
       }
       // On a fresh app load (INITIAL_SESSION), do a full sync so all devices stay up to date
       if (user && event === "INITIAL_SESSION") {
-        runFullSync(user);
+        runFullSync(user).finally(() => setFirstSyncDone(true));
         fetchCommunityAuthorGenres();
       }
       // On actual sign-in, do full sync + onboarding
@@ -20735,6 +20650,7 @@ function StoryKeeperApp() {
           localStorage.setItem("sk_theme", cloudTheme);
         }
         await runFullSync(user);
+        setFirstSyncDone(true);
         // Always restore username from Supabase on sign-in (handles new devices + sign-out/in)
         sb.from("usernames").select("username").eq("user_id", user.id).maybeSingle()
           .then(({ data }) => {
@@ -20769,13 +20685,6 @@ function StoryKeeperApp() {
           setToast("✅ Email confirmed! Welcome to StoryKeeper 📚");
           setTimeout(() => setToast(""), 5000);
           window.location.hash = "";
-          if (!localStorage.getItem("sk_new_user_onboarded")) {
-            setShowNewUserOnboarding(true);
-          }
-        } else if (event === "SIGNED_IN" && !localStorage.getItem("sk_new_user_onboarded")) {
-          // Also show for Google OAuth new users
-          const isNewUser = !user.user_metadata?.full_name;
-          if (isNewUser) setShowNewUserOnboarding(true);
         }
         // Dismiss welcome screen now that they're signed in
         localStorage.setItem("sk_onboarded", "1");
@@ -21087,6 +20996,29 @@ function StoryKeeperApp() {
   const [showWelcome, setShowWelcome] = useState(() => !localStorage.getItem("sk_onboarded"));
   const [showUsernameNudge, setShowUsernameNudge] = useState(false);
   const [showNewUserOnboarding, setShowNewUserOnboarding] = useState(false);
+  // First-books prompt: shown when a signed-in reader's library is empty after the first sync.
+  const [firstSyncDone, setFirstSyncDone] = useState(false);
+  const [libraryEmpty, setLibraryEmpty] = useState(false);
+  const [emptyBannerHidden, setEmptyBannerHidden] = useState(false);
+  const [addToLibraryScan, setAddToLibraryScan] = useState(false);
+  useEffect(() => {
+    const check = () => setLibraryEmpty(_booksCache !== null && getUserBooksSync().length === 0);
+    check();
+    window.addEventListener("sk-books-changed", check);
+    return () => window.removeEventListener("sk-books-changed", check);
+  }, [firstSyncDone]);
+  useEffect(() => {
+    if (!authUser || !firstSyncDone || !tierConfirmed || !libraryEmpty) return;
+    // At most once a day and three times in all per account, so it nudges without nagging.
+    const key = `sk_first_books_${authUser.id}`;
+    let seen = {};
+    try { seen = JSON.parse(localStorage.getItem(key) || "{}"); } catch {}
+    const today = new Date().toISOString().slice(0, 10);
+    if ((seen.count || 0) >= 3 || seen.last === today) return;
+    localStorage.setItem(key, JSON.stringify({ count: (seen.count || 0) + 1, last: today }));
+    setShowNewUserOnboarding(true);
+    trackEvent("first_books_prompt_shown", { times: (seen.count || 0) + 1, platform: Capacitor.isNativePlatform() ? "native" : "web" }, authUser.id);
+  }, [authUser, firstSyncDone, tierConfirmed, libraryEmpty]);
   const [showPWAInstallModal, setShowPWAInstallModal] = useState(false);
   const [showAddToLibrary, setShowAddToLibrary] = useState(false);
   const [addToLibraryPrefill, setAddToLibraryPrefill] = useState(null);
@@ -21335,7 +21267,7 @@ function StoryKeeperApp() {
 
       {/* PLATFORMS PAGE */}
       {showPlatforms && <PlatformPage onClose={() => { setShowPlatforms(false); window.location.hash = ""; setShowSidebar(true); }} onAddManually={() => { setShowAddToLibrary(true); }} mediaType={mediaType} th={th} themeKey={themeKey} isAdmin={isAdmin} isPWA={isPWA} userTier={userTier} onOpenSubscription={() => { setShowPlatforms(false); openSubscription("platform_import"); }} />}
-      {showAddToLibrary && <AddToLibraryModal onClose={() => { setShowAddToLibrary(false); setAddToLibraryPrefill(null); }} th={th} initialSelected={addToLibraryPrefill} userTier={userTier} onOpenSubscription={() => { setShowAddToLibrary(false); setAddToLibraryPrefill(null); openSubscription("add_to_library"); }} />}
+      {showAddToLibrary && <AddToLibraryModal onClose={() => { setShowAddToLibrary(false); setAddToLibraryPrefill(null); setAddToLibraryScan(false); }} th={th} initialSelected={addToLibraryPrefill} userTier={userTier} startWithScanner={addToLibraryScan} onOpenSubscription={() => { setShowAddToLibrary(false); setAddToLibraryPrefill(null); openSubscription("add_to_library"); }} />}
 
       {/* SUBSCRIPTION PAGE */}
       {showSubscription && <SubscriptionPage onClose={() => { setShowSubscription(false); window.location.hash = ""; setShowSidebar(true); }} onOpenTerms={() => setShowTerms(true)} onOpenPrivacy={() => setShowPrivacy(true)} currentTier={userTier} fullAccessEndsAt={fullAccessEndsAt} authUser={authUser} source={subscriptionSourceRef.current} onPurchaseComplete={(tier) => { const t = normalizeTier(tier); setFullAccessEndsAt(null); setUserTier(t); setTierConfirmed(true); localStorage.setItem("sk_user_tier", t); }} />}
@@ -22079,7 +22011,6 @@ function StoryKeeperApp() {
               <div style={{ marginBottom: 24 }}>
                 <div style={{ fontSize: 13, fontWeight: 700, color: th.textSoft, textTransform: "uppercase", letterSpacing: 1, marginBottom: 10 }}>🛠️ Developer Tools</div>
                 <button onClick={() => {
-                  localStorage.removeItem("sk_new_user_onboarded");
                   setShowNewUserOnboarding(true);
                 }} style={{
                   width: "100%", padding: "9px", marginBottom: 8, borderRadius: 8,
@@ -22566,28 +22497,37 @@ function StoryKeeperApp() {
           authUser={authUser}
         />
       )}
-      {showNewUserOnboarding && authUser && (
-        <NewUserOnboarding
-          userName={authUser.user_metadata?.given_name || authUser.user_metadata?.name?.split(" ")[0] || authUser.email?.split("@")[0]}
-          onImportGoodreads={() => {
-            localStorage.setItem("sk_new_user_onboarded", "1");
-            setShowNewUserOnboarding(false);
-            setShowHome(false);
-            setShowPlatforms(true);
-            if (!isPWA && !localStorage.getItem("sk_pwa_prompt_shown")) setShowPWAInstallModal(true);
-          }}
-          onAddManually={() => {
-            localStorage.setItem("sk_new_user_onboarded", "1");
-            setShowNewUserOnboarding(false);
-            setShowAddToLibrary(true);
-            if (!isPWA && !localStorage.getItem("sk_pwa_prompt_shown")) setShowPWAInstallModal(true);
-          }}
-          onDismiss={() => {
-            localStorage.setItem("sk_new_user_onboarded", "1");
-            setShowNewUserOnboarding(false);
-            if (!isPWA && !localStorage.getItem("sk_pwa_prompt_shown")) setShowPWAInstallModal(true);
-          }}
-        />
+      {showNewUserOnboarding && authUser && (() => {
+        const close = (choice) => {
+          setShowNewUserOnboarding(false);
+          trackEvent("first_books_choice", { choice, platform: Capacitor.isNativePlatform() ? "native" : "web" }, authUser.id);
+        };
+        return (
+          <FirstBooksPrompt
+            userName={authUser.user_metadata?.given_name || authUser.user_metadata?.name?.split(" ")[0] || authUser.user_metadata?.full_name}
+            onImport={() => { close("import"); setShowHome(false); setShowPlatforms(true); }}
+            onScan={() => { close("scan"); setAddToLibraryScan(true); setShowAddToLibrary(true); }}
+            onSearch={() => { close("search"); setAddToLibraryScan(false); setShowAddToLibrary(true); }}
+            onDismiss={() => {
+              close("dismiss");
+              // The install-to-home-screen tip only makes sense in a browser, never inside the store app.
+              if (!Capacitor.isNativePlatform() && !isPWA && !localStorage.getItem("sk_pwa_prompt_shown")) setShowPWAInstallModal(true);
+            }}
+          />
+        );
+      })()}
+      {authUser && firstSyncDone && libraryEmpty && !showNewUserOnboarding && !emptyBannerHidden && !showPlatforms && !showAddToLibrary
+        && !(fullAccessEndsAt && fullAccessEndsAt - Date.now() <= 7 * 24 * 60 * 60 * 1000) && (
+        <div role="status" style={{
+          position: "fixed", left: 12, right: 12, bottom: "calc(12px + env(safe-area-inset-bottom, 0px))", zIndex: 2500,
+          maxWidth: 560, margin: "0 auto", background: "#3A2A1A", color: "#F8F1E4", borderRadius: 14,
+          padding: "12px 14px", boxShadow: "0 6px 24px rgba(0,0,0,0.35)", fontFamily: '"Palatino Linotype", Palatino, serif',
+          display: "flex", alignItems: "center", gap: 10,
+        }}>
+          <span style={{ fontSize: 14, lineHeight: 1.4, flex: 1 }}><strong>Your shelves are empty.</strong> Add your first books to get started.</span>
+          <button onClick={() => { setShowNewUserOnboarding(true); trackEvent("first_books_banner_tapped", {}, authUser.id); }} style={{ padding: "9px 14px", borderRadius: 18, border: "none", background: "#C9A96E", color: "#3A2A1A", fontFamily: "inherit", fontSize: 13, fontWeight: 700, cursor: "pointer", whiteSpace: "nowrap" }}>Add books</button>
+          <button onClick={() => setEmptyBannerHidden(true)} aria-label="Hide" style={{ padding: "6px 8px", border: "none", background: "transparent", color: "#D8C3A5", fontSize: 18, cursor: "pointer" }}>×</button>
+        </div>
       )}
 
       {showPWAInstallModal && (
