@@ -1,17 +1,20 @@
 import { createClient } from "@supabase/supabase-js";
+import { verify, platformOf, backTo } from "../_sign.js";
 
 export default async function handler(req, res) {
   const { code, state, error } = req.query;
+  // state is signed by start.js: random__user_id__platform__expiry
+  const fields = verify(state);
+  const platform = platformOf(fields ? fields[2] : String(state || "").split("__")[2]);
 
   if (error) {
-    return res.redirect("https://www.thestorykeeper.co/app#tiktok_error=denied");
+    return res.redirect(backTo(platform, "tiktok_error=denied"));
   }
 
-  const parts = (state || "").split("__");
-  const user_id = parts[1];
+  const user_id = fields?.[1];
 
   if (!code || !user_id) {
-    return res.redirect("https://www.thestorykeeper.co/app#tiktok_error=invalid");
+    return res.redirect(backTo(platform, "tiktok_error=invalid"));
   }
 
   const clientKey = process.env.TIKTOK_CLIENT_ID;
@@ -33,7 +36,7 @@ export default async function handler(req, res) {
   const tokenData = await tokenRes.json();
   if (!tokenData.access_token) {
     console.error("TikTok token error:", JSON.stringify(tokenData));
-    return res.redirect("https://www.thestorykeeper.co/app#tiktok_error=token");
+    return res.redirect(backTo(platform, "tiktok_error=token"));
   }
 
   const userRes = await fetch("https://open.tiktokapis.com/v2/user/info/?fields=open_id,display_name", {
@@ -46,7 +49,7 @@ export default async function handler(req, res) {
 
   if (!username) {
     console.error("TikTok user error:", JSON.stringify(userData));
-    return res.redirect("https://www.thestorykeeper.co/app#tiktok_error=user");
+    return res.redirect(backTo(platform, "tiktok_error=user"));
   }
 
   const adminClient = createClient(
@@ -77,5 +80,5 @@ export default async function handler(req, res) {
     if (insertError) console.error("TikTok insert error:", JSON.stringify(insertError));
   }
 
-  res.redirect(`https://www.thestorykeeper.co/app#tiktok_connected=${encodeURIComponent(username)}`);
+  res.redirect(backTo(platform, `tiktok_connected=${encodeURIComponent(username)}`));
 }

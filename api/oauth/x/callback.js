@@ -1,19 +1,21 @@
 import { createClient } from "@supabase/supabase-js";
+import { verify, platformOf, backTo } from "../_sign.js";
 
 export default async function handler(req, res) {
   const { code, state, error } = req.query;
+  // state is signed by start.js: csrf__user_id__codeVerifier__platform__expiry
+  const fields = verify(state);
+  const platform = platformOf(fields ? fields[3] : String(state || "").split("__")[3]);
 
   if (error) {
-    return res.redirect("https://www.thestorykeeper.co/app#x_error=denied");
+    return res.redirect(backTo(platform, "x_error=denied"));
   }
 
-  // state = csrf__user_id__codeVerifier
-  const parts = (state || "").split("__");
-  const user_id = parts[1];
-  const codeVerifier = parts[2];
+  const user_id = fields?.[1];
+  const codeVerifier = fields?.[2];
 
   if (!code || !user_id || !codeVerifier) {
-    return res.redirect("https://www.thestorykeeper.co/app#x_error=invalid");
+    return res.redirect(backTo(platform, "x_error=invalid"));
   }
 
   const clientId = process.env.X_CLIENT_ID;
@@ -37,7 +39,7 @@ export default async function handler(req, res) {
   const tokenData = await tokenRes.json();
   if (!tokenData.access_token) {
     console.error("X token error:", JSON.stringify(tokenData));
-    return res.redirect("https://www.thestorykeeper.co/app#x_error=token");
+    return res.redirect(backTo(platform, "x_error=token"));
   }
 
   const userRes = await fetch("https://api.twitter.com/2/users/me", {
@@ -48,7 +50,7 @@ export default async function handler(req, res) {
 
   if (!xUsername) {
     console.error("X user error:", JSON.stringify(userData));
-    return res.redirect("https://www.thestorykeeper.co/app#x_error=user");
+    return res.redirect(backTo(platform, "x_error=user"));
   }
 
   const adminClient = createClient(
@@ -86,7 +88,5 @@ export default async function handler(req, res) {
     if (insertError) console.error("X insert error:", JSON.stringify(insertError));
   }
 
-  res.redirect(
-    `https://www.thestorykeeper.co/app#x_connected=${encodeURIComponent(xUsername)}`
-  );
+  res.redirect(backTo(platform, `x_connected=${encodeURIComponent(xUsername)}`));
 }

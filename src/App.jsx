@@ -421,6 +421,39 @@ async function gunzipBase64ToJson(wrapped) {
   return JSON.parse(json);
 }
 let _supabaseInstance = null;
+// Connect X or TikTok. The server first gives a short-lived ticket for the signed-in
+// reader (so nobody can connect an account to someone else's profile), then the
+// connect page opens: on the website in a tab; in the phone apps in the in-app
+// browser, and the server sends the reader back into the app when they finish
+// (picked up by the deep-link listener → "sk-social-oauth" event).
+async function openSocialConnect(provider) {
+  const native = Capacitor.isNativePlatform();
+  // On the website X opens in a new tab; open it now, before waiting on the server,
+  // or the browser's popup blocker will stop it.
+  const tab = !native && provider === "x" ? window.open("", "_blank") : null;
+  const fail = (msg) => { try { tab?.close(); } catch {} alert(msg); };
+  try {
+    const sb = getSupabase();
+    const res0 = await Promise.race([sb.auth.getSession(), new Promise(r => setTimeout(() => r(null), 5000))]);
+    const token = res0?.data?.session?.access_token;
+    if (!token) return fail("Please sign in again, then try connecting.");
+    const res = await fetch(`${apiOrigin()}/api/oauth/ticket`, { method: "POST", headers: { Authorization: `Bearer ${token}` } });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok || !json.ticket) return fail("Couldn't start connecting. Please try again.");
+    const path = `/api/oauth/${provider}/start?ticket=${encodeURIComponent(json.ticket)}`;
+    if (native) {
+      const { Browser } = await import('@capacitor/browser');
+      await Browser.open({ url: `https://www.thestorykeeper.co${path}&native=${Capacitor.getPlatform()}` });
+    } else if (tab) {
+      tab.location.href = path;
+    } else {
+      window.location.href = path;
+    }
+  } catch {
+    fail("Couldn't start connecting. Please check your connection and try again.");
+  }
+}
+
 function getSupabase() {
   if (!_supabaseInstance) {
     const key = localStorage.getItem("sk_supabase_key") || SUPABASE_ANON_KEY;
@@ -16652,6 +16685,27 @@ function CommunityPage({ authUser, userTier: userTierProp, supabaseRef, onClose,
     }
   }, [authUser]);
 
+  // Phone apps: the result of connecting X/TikTok arrives as an event (see openSocialConnect).
+  React.useEffect(() => {
+    const onSocial = (e) => {
+      const h = e.detail || "";
+      const m = h.match(/(x|tiktok)_connected=([^&]+)/);
+      const name = (h.startsWith("tiktok") ? "TikTok" : "X");
+      if (m) {
+        const handle = decodeURIComponent(m[2]);
+        const field = m[1] === "x" ? "x_twitter" : "tiktok";
+        setSocialLinks(prev => ({ ...prev, [field]: handle }));
+        setSocialInputs(prev => ({ ...prev, [field]: handle }));
+        setSocialMsg(`${name} account connected! ✓`);
+        setTimeout(() => setSocialMsg(""), 3000);
+      } else if (/(x|tiktok)_error=/.test(h)) {
+        setSocialMsg(`Could not connect ${name} account. Please try again.`);
+      }
+    };
+    window.addEventListener("sk-social-oauth", onSocial);
+    return () => window.removeEventListener("sk-social-oauth", onSocial);
+  }, []);
+
   const handleSaveSocial = async () => {
     if (!authUser || !supabaseRef.current) return;
     const sb = supabaseRef.current;
@@ -19389,7 +19443,7 @@ function UserProfileModal({ authUser, supabaseRef, onClose, onSignOut, onOpenSub
                             }} style={{ background: "none", border: `1px solid ${th.border}`, borderRadius: 6, padding: "2px 8px", fontSize: 11, color: th.textSoft, cursor: "pointer" }}>Disconnect</button>
                           </div>
                         ) : (
-                          <button onClick={() => window.open(`/api/oauth/x/start?user_id=${authUser.id}`, "_blank")}
+                          <button onClick={() => openSocialConnect("x")}
                             style={{ background: "#14171A", border: "none", borderRadius: 8, padding: "7px 14px", color: "#fff", fontSize: 12, cursor: "pointer", fontFamily: '"Palatino Linotype", Palatino, serif', fontWeight: 600, alignSelf: "flex-start" }}>
                             𝕏 Connect with X
                           </button>
@@ -19405,7 +19459,7 @@ function UserProfileModal({ authUser, supabaseRef, onClose, onSignOut, onOpenSub
                             }} style={{ background: "none", border: `1px solid ${th.border}`, borderRadius: 6, padding: "2px 8px", fontSize: 11, color: th.textSoft, cursor: "pointer" }}>Disconnect</button>
                           </div>
                         ) : (
-                          <button onClick={() => window.location.href = `/api/oauth/tiktok/start?user_id=${authUser.id}`}
+                          <button onClick={() => openSocialConnect("tiktok")}
                             style={{ background: "#010101", border: "none", borderRadius: 8, padding: "7px 14px", color: "#fff", fontSize: 12, cursor: "pointer", fontFamily: '"Palatino Linotype", Palatino, serif', fontWeight: 600 }}>
                             🎵 Connect with TikTok
                           </button>
@@ -20177,6 +20231,16 @@ function StoryKeeperApp() {
     }
   }, [authUser?.id]);
 
+  // Phone apps: the result of connecting X/TikTok arrives as an event (see openSocialConnect).
+  useEffect(() => {
+    const onSocial = (e) => {
+      const m = (e.detail || "").match(/(x|tiktok)_connected=([^&]+)/);
+      if (m) setAppSocialLinks(prev => ({ ...prev, [m[1] === "x" ? "x_twitter" : "tiktok"]: decodeURIComponent(m[2]) }));
+    };
+    window.addEventListener("sk-social-oauth", onSocial);
+    return () => window.removeEventListener("sk-social-oauth", onSocial);
+  }, []);
+
   // --- Cloud sync helpers ---
   const SYNC_KEYS = [
     "sk_user_books",
@@ -20806,6 +20870,12 @@ function StoryKeeperApp() {
         const hashParams = new URLSearchParams(hash);
         const access_token = hashParams.get('access_token');
         const refresh_token = hashParams.get('refresh_token');
+        // Returning from connecting X or TikTok (see openSocialConnect)
+        if (url.includes('social-callback') || urlObj.searchParams.get('social')) {
+          try { await Browser.close(); } catch {}
+          window.dispatchEvent(new CustomEvent('sk-social-oauth', { detail: hash }));
+          return;
+        }
         const isOAuthCallback = url.includes('login-callback') || !!code || (access_token && refresh_token);
         if (!isOAuthCallback) return;
         await Browser.close();
