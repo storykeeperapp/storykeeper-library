@@ -8,6 +8,7 @@ import { CopiesSection, QuotesSection, CollectionPanel } from "./tracking/Collec
 import { BuddyReadsSection, RecommendationsSection } from "./tracking/SocialUI.jsx";
 import { loadBlocks, useBlocks, notBlocked } from "./community/blocks.js";
 import { BlockButton, ModActions, BlockedReadersList } from "./community/ModActions.jsx";
+import { apiOrigin } from "./lib/apiOrigin.js";
 import { DnfSheet, DnfBanner, SessionDetailsSheet, ManualSessionSheet, ReadHistory, GoalsAndStreak, Achievements, AdvancedStats, WrapCard, sessionDetailText, yearInReviewSeason } from "./tracking/TrackingUI.jsx";
 
 // Module-level background task bus — survives component unmounts
@@ -8893,7 +8894,7 @@ function ImportModalBody({ platform, mediaType, onClose, onImport, isAdmin, isPW
       // this component's rendering and addToPending already expect, adding a
       // normalized coverUrl since Google-Books-sourced covers are already
       // full URLs rather than an Open Library numeric cover_i.
-      const res = await fetch(`/api/books-search?q=${encodeURIComponent(query)}`);
+      const res = await fetch(`${apiOrigin()}/api/books-search?q=${encodeURIComponent(query)}`);
       const data = await res.json();
       const docs = (data.items || []).map(item => {
         const vi = item.volumeInfo || {};
@@ -10998,7 +10999,7 @@ function PlatformPage({ onClose, onAddManually, mediaType, th, themeKey, isAdmin
           try {
             const params = new URLSearchParams({ title: cleaned, key: isbndbApiKey });
             if (normAuthor) params.set("author", normAuthor);
-            const res = await fetch(`/api/isbn-lookup?${params}`);
+            const res = await fetch(`${apiOrigin()}/api/isbn-lookup?${params}`);
             const json = await res.json();
             if (json.isbn) isbn = json.isbn;
           } catch { /* ignore */ }
@@ -18928,7 +18929,8 @@ function UserProfileModal({ authUser, supabaseRef, onClose, onSignOut, onOpenSub
       const { data: { session } } = await sb.auth.getSession();
       const token = session?.access_token;
       if (!token) throw new Error("Not logged in");
-      const res = await fetch("/api/delete-account", {
+      // Full website address in the phone apps (they load the app from the device, where /api doesn't exist)
+      const res = await fetch(`${apiOrigin()}/api/delete-account`, {
         method: "POST",
         headers: { Authorization: `Bearer ${token}` },
       });
